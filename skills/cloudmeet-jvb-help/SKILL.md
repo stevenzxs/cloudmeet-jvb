@@ -5,7 +5,7 @@ description: Use when the user asks to release or deploy JVB through GitHub Acti
 
 # JVB Release and Deployment Handoff
 
-This skill triggers and monitors the CloudMeet JVB GitHub Actions release, which publishes `cloudmeet-jvb-<version>.tar.gz`, then hands the actual server deployment to the user. It must never connect to a server or run deployment commands.
+This skill triggers and monitors the CloudMeet JVB GitHub Actions release, which publishes `cloudmeet-jvb-<version>.tar.gz` plus the multi-arch container image `ghcr.io/stevenzxs/cloudmeet-jvb:<version>` (linux/amd64, linux/arm64), then hands the actual server deployment to the user. It must never connect to a server or run deployment commands.
 
 ## 1. Trigger and monitor release
 
@@ -18,7 +18,7 @@ Use GitHub Actions MCP tools only:
 
 ## 2. Report and hand off
 
-- **Success:** State that the CloudMeet JVB tarball release completed; include run URL and release URL if available. Then explain that deployment is optional and requires `JVB_HOST`, `JVB_SSH_USER`, `JVB_INSTALL_DIR`, and `JVB_ARCHIVE` to be configured in the user's environment, with `JVB_ARCHIVE` pointing to the downloaded `cloudmeet-jvb-<version>.tar.gz`. Tell the user to run `deploy/deploy-jvb.sh` and follow its confirmation prompt if they want to deploy. Stop. Do not require these settings before release, run the script, or use SSH.
+- **Success:** State that the CloudMeet JVB release completed; include run URL and release URL if available. Report the published container image as `ghcr.io/stevenzxs/cloudmeet-jvb:<version>` together with its immutable digest-pinned ref `ghcr.io/stevenzxs/cloudmeet-jvb@sha256:<digest>`; both are listed in the release notes and the run summary, and the digest-pinned ref is the value Compose deployments use for `IMAGE_JVB` (see `deploy/README.md`). Then explain that deployment is optional and has two user-run paths: Compose deployments pin `IMAGE_JVB` to the digest ref through the central cloudmeet-deploy tooling, while tarball/systemd deployments require `JVB_HOST`, `JVB_SSH_USER`, `JVB_INSTALL_DIR`, and `JVB_ARCHIVE` to be configured in the user's environment, with `JVB_ARCHIVE` pointing to the downloaded `cloudmeet-jvb-<version>.tar.gz`. Tell the user to run `deploy/deploy-jvb.sh` and follow its confirmation prompt if they want the tarball deployment. Stop. Do not require these settings before release, run the script, or use SSH.
 - **Failure or cancellation:** Report the actual terminal conclusion and run URL. Do not state that a release is available or give the success handoff.
 - **Monitoring blocked:** State that dispatch was accepted but the final result could not be verified; include run URL/ID and stop.
 

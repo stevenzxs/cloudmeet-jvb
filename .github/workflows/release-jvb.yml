@@ -5,10 +5,14 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 concurrency:
   group: jvb-release
   cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/stevenzxs/cloudmeet-jvb
 
 jobs:
   allocate:
@@ -81,8 +85,85 @@ jobs:
           path: ${{ runner.temp }}/cloudmeet-jvb-${{ needs.allocate.outputs.version }}.tar.gz
           if-no-files-found: error
 
-  publish-release:
+  publish-image:
     needs: [allocate, build-archive]
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: Checkout ledger commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.allocate.outputs.commit_sha }}
+
+      - name: Check out pinned lifecycle rootfs sources
+        uses: actions/checkout@v4
+        with:
+          repository: jitsi/docker-jitsi-meet
+          ref: 276801c7fd4233f7288ba95bd132c219852c7ac7
+          path: lifecycle
+
+      - name: Download archive artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudmeet-jvb
+          path: archive-download
+
+      - name: Assemble image build context
+        shell: bash
+        env:
+          VERSION: ${{ needs.allocate.outputs.version }}
+        run: |
+          mkdir -p image-context unpack
+          tar -xzf "archive-download/cloudmeet-jvb-$VERSION.tar.gz" -C unpack
+          mapfile -t jars < <(find unpack -name jitsi-videobridge.jar -type f)
+          [[ ${#jars[@]} == 1 ]] || { echo 'Expected one application jar in the release tarball'; exit 1; }
+          mv "$(dirname "${jars[0]}")" image-context/distribution
+          cp -a lifecycle/jvb/rootfs image-context/rootfs
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: image-context
+          file: deploy/docker/jvb.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:${{ needs.allocate.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.allocate.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.allocate.outputs.commit_sha }}
+            io.cloudmeet.service=jvb
+
+      - name: Write image summary
+        shell: bash
+        env:
+          VERSION: ${{ needs.allocate.outputs.version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            printf '### CloudMeet JVB container image\n\n'
+            printf -- '- Image: `%s:%s`\n' "$IMAGE_NAME" "$VERSION"
+            printf -- '- Pinned ref (IMAGE_JVB): `%s@%s`\n' "$IMAGE_NAME" "$DIGEST"
+            printf -- '- Platforms: linux/amd64, linux/arm64\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-release:
+    needs: [allocate, build-archive, publish-image]
     runs-on: ubuntu-latest
     steps:
       - name: Download archive artifact
@@ -95,4 +176,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.allocate.outputs.version }}
-        run: gh release create "v$VERSION" "release-assets/cloudmeet-jvb-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "CloudMeet JVB $VERSION" --generate-notes
+          DIGEST: ${{ needs.publish-image.outputs.digest }}
+        run: |
+          notes=$(printf 'Container image (linux/amd64, linux/arm64):\n- `%s:%s`\n- Pinned ref (IMAGE_JVB): `%s@%s`\n' "$IMAGE_NAME" "$VERSION" "$IMAGE_NAME" "$DIGEST")
+          gh release create "v$VERSION" "release-assets/cloudmeet-jvb-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "CloudMeet JVB $VERSION" --notes "$notes" --generate-notes
